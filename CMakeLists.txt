@@ -81,6 +81,14 @@ target_link_libraries(the_last_hand PRIVATE tlh_core)
 enable_testing()
 add_test(NAME data_valid COMMAND the_last_hand --validate WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
+file(GLOB TLH_TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tests/*_test.cpp")
+foreach(test_src ${TLH_TEST_SOURCES})
+    get_filename_component(test_name "${test_src}" NAME_WE)
+    add_executable(${test_name} "${test_src}")
+    target_link_libraries(${test_name} PRIVATE tlh_core)
+    add_test(NAME ${test_name} COMMAND ${test_name} WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+endforeach()
+
 # Binaries go straight into build/ on every platform/generator.
 set_target_properties(the_last_hand PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 

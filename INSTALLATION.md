@@ -79,6 +79,16 @@ ctest --test-dir build --output-on-failure
 With Visual Studio, use `.\build\Release\the_last_hand.exe --validate` and add
 `-C Release` to `ctest`.
 
+## Running the tests
+
+Every `tests/*_test.cpp` file is built and registered automatically by CMake (re-run `cmake -B build` after adding a new test file).
+
+```bash
+ctest --test-dir build --output-on-failure
+```
+
+With Visual Studio, add `-C Release`.
+
 ## Troubleshooting
 
 | Problem                                             | Fix                                                                                                                                                                                                                                       |
