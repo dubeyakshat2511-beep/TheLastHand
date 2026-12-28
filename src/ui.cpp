@@ -8,6 +8,7 @@
 #include "card_system.hpp"
 #include "game.hpp"
 #include "raylib.h"
+#include "tower_system.hpp"
 #include "view.hpp"
 
 namespace {
@@ -514,9 +515,149 @@ void HandleJokerReplaceInput(GameState& state) {
     }
 }
 
+
+// ---- Hover info, target highlights & joker info ----
+
+void UpdateHoverSlot(const GameState& state, UiState& ui) {
+    const int slot = FindClickedTowerSlot(state, WorldMouse());
+    if (slot >= 0 && state.slots[slot].tower.has_value()) {
+        ui.hoverSlot = slot;
+    } else {
+        ui.hoverSlot = -1;
+    }
+}
+
+void DrawTargetHighlights(const GameState& state) {
+    if (!state.pending.Active()) {
+        return;
+    }
+
+    for (int i = 0; i < static_cast<int>(state.slots.size()); ++i) {
+        const auto& slot = state.slots[i];
+        const Vector2 center = {slot.pos.x, slot.pos.y};
+
+        const bool alreadyChosen =
+            std::find(state.pending.slots.begin(), state.pending.slots.end(), i) !=
+            state.pending.slots.end();
+
+        if (alreadyChosen) {
+            DrawCircleLines(static_cast<int>(center.x), static_cast<int>(center.y),
+                            kTowerClickRadius + 8.0f, GOLD);
+            DrawCircleLines(static_cast<int>(center.x), static_cast<int>(center.y),
+                            kTowerClickRadius + 10.0f, GOLD);
+            DrawCircleV(center, kTowerClickRadius + 8.0f, Fade(GOLD, 0.22f));
+        } else if (CanChooseTower(state, i)) {
+            DrawCircleLines(static_cast<int>(center.x), static_cast<int>(center.y),
+                            kTowerClickRadius + 6.0f, Color{100, 220, 255, 255});
+            DrawCircleV(center, kTowerClickRadius + 6.0f, Fade(Color{100, 220, 255, 255}, 0.18f));
+        }
+    }
+}
+
+void DrawTowerHoverInfo(const GameState& state, const UiState& ui) {
+    if (ui.hoverSlot < 0 || ui.hoverSlot >= static_cast<int>(state.slots.size())) {
+        return;
+    }
+    const auto& slot = state.slots[ui.hoverSlot];
+    if (!slot.tower.has_value()) {
+        return;
+    }
+
+    const Tower& tower = *slot.tower;
+    const std::string name = tower.def ? tower.def->name : "Tower";
+    const TowerStats stats = EffectiveStats(state, tower);
+
+    // Draw range circle around the hovered tower
+    DrawCircleV({slot.pos.x, slot.pos.y}, stats.range, Fade(SKYBLUE, 0.10f));
+    DrawCircleLines(static_cast<int>(slot.pos.x), static_cast<int>(slot.pos.y),
+                    stats.range, Fade(SKYBLUE, 0.75f));
+
+    // Build panel lines using EffectiveStats
+    std::vector<std::string> lines;
+    lines.push_back(TextFormat("%s  (Lv %d)", name.c_str(), tower.level));
+    lines.push_back(TextFormat("Damage: %.1f", stats.damage));
+    lines.push_back(TextFormat("Range: %.0f", stats.range));
+    lines.push_back(TextFormat("Fire rate: %.2f/s", stats.fireRate));
+    if (stats.splashRadius > 0.0f) {
+        lines.push_back(TextFormat("Splash: %.0f", stats.splashRadius));
+    }
+    if (stats.slowFactor > 0.0f) {
+        lines.push_back(TextFormat("Slow: %.0f%% (%.1fs)",
+                                   stats.slowFactor * 100.0f, stats.slowDuration));
+    }
+
+    const int pad = kMargin;
+    const int lineStep = kCardBodyFont + 4;
+    int panelW = 160;
+    for (const auto& line : lines) {
+        panelW = std::max(panelW, MeasureText(line.c_str(), kCardBodyFont) + pad * 2);
+    }
+    const int panelH = static_cast<int>(lines.size()) * lineStep + pad * 2 - 4;
+
+    // Position near tower, clamped inside world bounds
+    float px = slot.pos.x + kTowerClickRadius + static_cast<float>(kMargin);
+    float py = slot.pos.y - static_cast<float>(panelH) * 0.5f;
+    if (px + panelW > kWorldW - kMargin) {
+        px = slot.pos.x - kTowerClickRadius - static_cast<float>(kMargin) - panelW;
+    }
+    px = std::clamp(px, static_cast<float>(kMargin), static_cast<float>(kWorldW - panelW - kMargin));
+    py = std::clamp(py, static_cast<float>(kBarHeight + kMargin),
+                    static_cast<float>(kWorldH - panelH - kMargin));
+
+    const int ix = static_cast<int>(px);
+    const int iy = static_cast<int>(py);
+    DrawRectangle(ix, iy, panelW, panelH, Color{20, 24, 34, 238});
+    DrawRectangleLines(ix, iy, panelW, panelH, SKYBLUE);
+
+    for (int i = 0; i < static_cast<int>(lines.size()); ++i) {
+        const Color color = (i == 0) ? GOLD : RAYWHITE;
+        DrawText(lines[i].c_str(), ix + pad, iy + pad + i * lineStep, kCardBodyFont, color);
+    }
+}
+
+void DrawJokerHoverInfo(const GameState& state) {
+    const Vector2 mouse = WorldMouse();
+    const int heldCount = static_cast<int>(state.jokers.size());
+    int hoveredIndex = -1;
+    for (int i = 0; i < heldCount; ++i) {
+        if (CheckCollisionPointRec(mouse, JokerSlotRect(i))) {
+            hoveredIndex = i;
+            break;
+        }
+    }
+    if (hoveredIndex < 0) {
+        return;
+    }
+
+    const std::string& id = state.jokers[hoveredIndex].id;
+    const CardDef* card = state.data.FindCard(id);
+    const std::string name = card ? card->name : id;
+    const std::string desc = card ? card->description : "";
+
+    const Rectangle slotRect = JokerSlotRect(hoveredIndex);
+    const int panelW = 240;
+    const int pad = kMargin;
+    const int innerW = panelW - pad * 2;
+    const auto descLines = WrapText(desc, kCardBodyFont, innerW, 6);
+    const int lineStep = kCardBodyFont + 4;
+    const int panelH = pad * 2 + kCardTitleFont + kSlotGap + 6 +
+                       static_cast<int>(descLines.size()) * lineStep;
+
+    float px = slotRect.x + (slotRect.width - panelW) * 0.5f;
+    float py = slotRect.y + slotRect.height + static_cast<float>(kSlotGap);
+    px = std::clamp(px, static_cast<float>(kMargin), static_cast<float>(kWorldW - panelW - kMargin));
+    py = std::clamp(py, static_cast<float>(kBarHeight + 2),
+                    static_cast<float>(kWorldH - panelH - kMargin));
+
+    DrawCardPanel({px, py, static_cast<float>(panelW), static_cast<float>(panelH)},
+                  "", name, desc, Color{32, 34, 48, 245}, GOLD, GOLD);
+}
+
 } // namespace
 
-void HandleInput(GameState& state, UiState&) {
+void HandleInput(GameState& state, UiState& ui) {
+    UpdateHoverSlot(state, ui);
+
     if (state.phase == Phase::Ready) {
         HandleStartInput(state);
     } else if (!state.pendingJoker.empty()) {
@@ -528,13 +669,16 @@ void HandleInput(GameState& state, UiState&) {
     }
 }
 
-void DrawUi(const GameState& state, const UiState&) {
+void DrawUi(const GameState& state, const UiState& ui) {
+    DrawTargetHighlights(state);
+    DrawTowerHoverInfo(state, ui);
     DrawHud(state);
     DrawJokers(state);
     DrawStartButton(state);
     DrawCardOfferScreen(state);
     DrawTowerPickPrompt(state);
     DrawJokerReplaceScreen(state);
+    DrawJokerHoverInfo(state);
     DrawHint(state);
     DrawEndOverlay(state);
 }
